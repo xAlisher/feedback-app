@@ -9,7 +9,7 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../rln.js', import.meta.url), 'utf8').replace(/^\.pragma library\s*$/m, '');
 const box = {};
-vm.runInNewContext(src + '\nthis.R = { tokensFromBaseUnits, addDecimal, isHex64, base58FromHex64, stateObject, scopeFor, rowBeforeQuery, rowFromMembership, sharedTopUp, membershipAnswer, unreachableRow, summary, waitNote, MESSAGING, MIX };', box);
+vm.runInNewContext(src + '\nthis.R = { tokensFromBaseUnits, addDecimal, isHex64, base58FromHex64, stateObject, scopeFor, rowBeforeQuery, rowFromMembership, sharedTopUp, membershipAnswer, unreachableRow, summary, waitNote, holdNoMembership, NONE_GRACE_MS, MESSAGING, MIX };', box);
 const R = box.R;
 const j = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o))); // vm objects have another prototype
 const fixture = (n) => readFileSync(new URL('./fixtures/' + n, import.meta.url), 'utf8').trim();
@@ -277,6 +277,24 @@ test('summary: refused, no membership, starting, cannot check', () => {
 	assert.equal(cant.text, "Can't check RLN");
 	assert.equal(cant.tone, 'neutral');
 	assert.deepEqual(cant.lines, ["Mix: Couldn't reach the RLN module: timeout"]);
+});
+
+test('no membership: held as "checking" while the node may still start the next registry', () => {
+	// relay just landed, Mix not started yet (a poll or two on 2026-12-06)
+	const none = S(ACT(), M('{"state":"unknown","registry_id":"m"}', 10));
+	assert.equal(none.text, 'No membership');
+	const held = j(R.holdNoMembership(none, 1000, 1000 + 20000, R.NONE_GRACE_MS));
+	assert.equal(held.kind, 'checking');
+	assert.equal(held.text, 'Checking RLN…');
+	assert.equal(held.tone, 'neutral');
+	assert.deepEqual(held.lines, ['Mix: Waiting to see whether the node starts getting one.']);
+	assert.equal(R.waitNote(held), null); // no RLN claim while checking
+	// still missing after the grace: say so
+	assert.equal(j(R.holdNoMembership(none, 1000, 1000 + R.NONE_GRACE_MS, R.NONE_GRACE_MS)).text, 'No membership');
+	// every other state passes through untouched
+	const finding = S(M(DELEGATING), ACTX());
+	assert.deepEqual(j(R.holdNoMembership(finding, 1000, 1001, R.NONE_GRACE_MS)), finding);
+	assert.equal(R.NONE_GRACE_MS, 60000);
 });
 
 test('wait note: Send says what the badge says', () => {

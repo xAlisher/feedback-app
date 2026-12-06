@@ -80,7 +80,9 @@ as the RLN Membership app (`rln_ui`):
 | Needs funds | No allocator granted one: the amount in TestToken and the account to fund (copyable, as the LEZ wallet takes it). |
 | RLN refused / No membership / RLN starting / Can't check RLN | The node gave up, has none and isn't getting one, is starting RLN, or couldn't be asked. |
 
-Under the badge, one line per registry gives the node's reason ("Messaging: …", "Mix: …"). A
+Under the badge, one line per registry gives the node's reason ("Messaging: …", "Mix: …"). The node
+provisions its registries one after another, so right after the relay membership lands Mix reads "no
+membership" for a poll or two; the line says "Checking RLN…" until "No membership" has held for 60 s. A
 response that can't go yet says the same thing (the wait note follows the badge); sending itself is
 unchanged: delivery decides, the response stays saved and retries.
 

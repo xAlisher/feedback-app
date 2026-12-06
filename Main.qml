@@ -62,6 +62,7 @@ Rectangle {
     property var rlnSummary: Rln.summary(null, 0)   // what the line by the send area shows
     property bool rlnChecking: false           // a read is in flight
     property var rlnDelegatingSince: ({})      // registry -> when this app first saw it looking for an allocator
+    property double rlnNoneSince: 0            // when the line would first have said "No membership" (rln.js holdNoMembership)
     readonly property bool rlnShown: root.deliveryGen === 4 && root.rlnSummary.kind !== "off"
                                      && typeof logos !== "undefined" && typeof logos.callModuleAsync === "function"
     readonly property int rlnRefreshMs: 10000
@@ -238,7 +239,10 @@ Rectangle {
         for (var k in m) trying = Math.max(trying, Math.floor((now - m[k]) / 1000))
         var before = root.rlnSummary.text
         root.rlnRows = { messaging: messaging, mix: mix }
-        root.rlnSummary = Rln.summary(root.rlnRows, trying)
+        var s = Rln.summary(root.rlnRows, trying)
+        if (s.text !== "No membership") root.rlnNoneSince = 0
+        else if (!root.rlnNoneSince) root.rlnNoneSince = now
+        root.rlnSummary = Rln.holdNoMembership(s, root.rlnNoneSince, now, Rln.NONE_GRACE_MS)
         root.rlnChecking = false
         if (root.rlnSummary.text !== before)
             console.log("[feedback] rln: " + root.rlnSummary.text + (root.rlnSummary.lines.length ? " (" + root.rlnSummary.lines.join(" | ") + ")" : ""))

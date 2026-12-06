@@ -310,6 +310,18 @@ function summary(rows, tryingForSec) {
     return s
 }
 
+// The node provisions its registries one after another: right after the relay membership lands,
+// Mix reads "unknown" with no provisioning for a poll or two before its own allocator search starts
+// (seen 2026-12-06, Basecamp 0.4.1 + rln_module 0.20.0). So a summary that would newly say
+// "No membership" says "Checking RLN…" until it has held for graceMs (from sinceMs, when this app
+// first got it); a membership that stays missing then shows as such.
+var NONE_GRACE_MS = 60000
+function holdNoMembership(s, sinceMs, nowMs, graceMs) {
+    if (!s || s.text !== "No membership" || nowMs - sinceMs >= graceMs) return s
+    return { kind: "checking", text: "Checking RLN…", tone: "neutral", topUps: [],
+             lines: s.lines.map(function (l) { return l.split(":")[0] + ": Waiting to see whether the node starts getting one." }) }
+}
+
 // What a saved, unsent response says while RLN isn't ready (null = RLN doesn't explain the wait;
 // fall back to delivery's own refusal). Matches the line above, so Send and the badge agree.
 function waitNote(s) {
