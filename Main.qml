@@ -3,13 +3,16 @@
 // testnet (logos.test, cluster 2) via delivery_module. A send counts only once delivery confirms it,
 // a refused send is explained in plain words and retried, and a node another app started on the
 // wrong network (or, on delivery 0.3, with RLN on) is detected and explained (net.js). Works with
-// delivery_module 0.4 (Testnet v0.4: logos.test preset, RLN on) and 0.3.x (#24). Built with the Logos design system; responsive at 390 / 700 / 1280.
+// delivery_module 0.4 (Testnet v0.4: logos.test preset, RLN on) and 0.3.x (#24). By the send area, an RLN
+// line says whether this Basecamp can send yet (rln.js: the RLN Membership app's rules and words).
+// Built with the Logos design system; responsive at 390 / 700 / 1280.
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.LocalStorage 2.15
 import Logos.Controls
 import Logos.Theme
 import "net.js" as Net
+import "rln.js" as Rln
 
 Rectangle {
     id: root
@@ -21,7 +24,7 @@ Rectangle {
     readonly property string quickTopic: "/logos-feedback/1/quick/json"
     readonly property string questTopic: "/logos-feedback/1/questionnaire/json"
     readonly property var topics: ["home","app","package-manager","node","wallet","delivery","messaging","onboarding","other"]
-    readonly property string appBuild: "0.2.2"
+    readonly property string appBuild: "0.2.3"
     property int deliveryGen: 4                // 4 = delivery_module >= 0.4, 3 = 0.3.x (net.js, #24)
     property bool genChecked: false            // confirmed from the node's info ids after createNode
     property string lastRefusal: ""            // why delivery refused or failed our last send ("" = none)
@@ -52,6 +55,17 @@ Rectangle {
     property string connState: "connecting"   // connecting | ready  (gates Send)
     property string deliveryStatus: "starting" // raw delivery_module state for the honest status badge
     property string rlnState: ""               // delivery rlnState name ("" until read)
+    // RLN membership, read-only (rln.js). delivery 0.4 only: rlnState names the registries, and
+    // rln_module.get_membership_state reads each one. Nothing here registers, funds or starts anything.
+    property var rlnInfo: ({})                 // delivery rlnState's value, as an object
+    property var rlnRows: null                 // {messaging, mix} rows; null until the first read finished
+    property var rlnSummary: Rln.summary(null, 0)   // what the line by the send area shows
+    property bool rlnChecking: false           // a read is in flight
+    property var rlnDelegatingSince: ({})      // registry -> when this app first saw it looking for an allocator
+    readonly property bool rlnShown: root.deliveryGen === 4 && root.rlnSummary.kind !== "off"
+                                     && typeof logos !== "undefined" && typeof logos.callModuleAsync === "function"
+    readonly property int rlnRefreshMs: 10000
+    readonly property int rlnCallTimeoutMs: 95000   // rln_module answers within 90 s (wire-binding.md "Time budgets")
     // the node, as far as we can tell (#4)
     property bool adopted: false               // another app created the node: its config, not ours
     property int cluster: -1                   // from the node's ENR; 2 = logos.test
@@ -165,6 +179,7 @@ Rectangle {
             var cs = Net.unwrap(csRaw)
             if (cs.ok && cs.value) { root.deliveryStatus = String(cs.value); root.lastAnswerAt = Date.now() }
             root.rlnState = Net.rlnStateName(Net.unwrap(rsRaw).value)
+            root.rlnInfo = Rln.stateObject(Net.unwrap(rsRaw).value)
             if (root.deliveryStatus.indexOf("Connected") >= 0 && root.deliveryStatus.indexOf("Disconnected") < 0) root.connState = "ready"
             if (!root.genChecked && root.connState === "ready") {
                 root.genChecked = true   // the node's own answer wins over the pre-createNode probe
@@ -185,6 +200,54 @@ Rectangle {
             logos.onModuleEvent("delivery_module", "messageError")
         }
         bringUp(); loadQueue()
+    }
+
+    // ---- RLN membership (read-only) ----
+    // Async (callModuleAsync): get_membership_state may take up to 90 s and must not block the view.
+    // Only on delivery 0.4 with a node (connState ready, a node Feedback created or adopted), so
+    // reading never brings up messaging or loads rln_module by itself; delivery 0.4 depends on it.
+    function readRln() {
+        if (root.rlnChecking || !root.rlnShown || root.connState !== "ready") return
+        var st = root.rlnInfo
+        var rows = { messaging: Rln.rowBeforeQuery(st, Rln.MESSAGING, true), mix: Rln.rowBeforeQuery(st, Rln.MIX, true) }
+        var left = (rows.messaging ? 0 : 1) + (rows.mix ? 0 : 1)
+        if (left === 0) { root.publishRln(rows.messaging, rows.mix); return }
+        root.rlnChecking = true
+        var done = function () { if (--left === 0) root.publishRln(rows.messaging, rows.mix) }
+        if (!rows.messaging) readMembership(Rln.scopeFor(st, Rln.MESSAGING), function (r) { rows.messaging = r; done() })
+        if (!rows.mix) readMembership(Rln.scopeFor(st, Rln.MIX), function (r) { rows.mix = r; done() })
+    }
+    function readMembership(scope, cb) {
+        logos.callModuleAsync("rln_module", "get_membership_state", [scope.registryId, scope.rlnIdentifier], function (payload) {
+            var a = Rln.membershipAnswer(payload)
+            if (a.error) { cb(Rln.unreachableRow(a.error)); return }
+            // Two passes: the first tells whether it is looking for an allocator, the second words it
+            // with how long this app has seen that.
+            var first = Rln.rowFromMembership(a.answer, scope.epochSizeSec, 0)
+            cb(Rln.rowFromMembership(a.answer, scope.epochSizeSec, root.rlnTryingFor(scope.registryId, first)))
+        }, root.rlnCallTimeoutMs)
+    }
+    function rlnTryingFor(registryId, row) {
+        var m = root.rlnDelegatingSince
+        if (row.step !== "delegating") { delete m[registryId]; root.rlnDelegatingSince = m; return 0 }
+        if (!(registryId in m)) { m[registryId] = Date.now(); root.rlnDelegatingSince = m }
+        return Math.floor((Date.now() - m[registryId]) / 1000)
+    }
+    function publishRln(messaging, mix) {
+        var trying = 0, m = root.rlnDelegatingSince, now = Date.now()
+        for (var k in m) trying = Math.max(trying, Math.floor((now - m[k]) / 1000))
+        var before = root.rlnSummary.text
+        root.rlnRows = { messaging: messaging, mix: mix }
+        root.rlnSummary = Rln.summary(root.rlnRows, trying)
+        root.rlnChecking = false
+        if (root.rlnSummary.text !== before)
+            console.log("[feedback] rln: " + root.rlnSummary.text + (root.rlnSummary.lines.length ? " (" + root.rlnSummary.lines.join(" | ") + ")" : ""))
+        if (root.lastSend === "saved") root.note = root.savedNote()   // Send says what the line says
+    }
+    Timer {
+        interval: root.rlnRefreshMs; repeat: true; triggeredOnStart: true
+        running: root.rlnShown && root.connState === "ready"
+        onTriggered: root.readRln()
     }
 
     // ---- degraded-mode queue (local, persisted) + auto-retry ----
@@ -248,8 +311,11 @@ Rectangle {
     function enqueue(payload) {
         root.pending.push(payload); root.pendingCount = root.pending.length; root.saveQueue()
     }
+    // Why a saved response hasn't gone: the node's network first, then RLN when it explains the wait
+    // (the same state the RLN line shows), then delivery's own refusal.
     function savedNote() {
         return Net.bannerText(root.netState, root.afterRestart)
+            || (root.rlnShown ? Rln.waitNote(root.rlnSummary) : null)
             || (root.lastRefusal ? Net.refusalText(root.lastRefusal) : ("Saved. It will send when messaging is ready (" + root.pendingCount + " queued)."))
     }
     function submit(payload) {
@@ -279,7 +345,7 @@ Rectangle {
         root.enqueue(p)
         console.log("[feedback] send failed: " + (reason || "delivery error"))
         root.lastRefusal = reason || "delivery error"
-        if (root.lastSend === "sending" || root.lastSend === "saved") { root.lastSend = "saved"; root.note = Net.refusalText(root.lastRefusal) }
+        if (root.lastSend === "sending" || root.lastSend === "saved") { root.lastSend = "saved"; root.note = root.savedNote() }
     }
     // No confirmation in time. On a node another app started with RLN on, the gate deferred it: it
     // never left, so queue it again. Otherwise it may still arrive; never resend it (the Desk would get
@@ -451,6 +517,7 @@ Rectangle {
                         :                                   "Saved. Not sent yet."
                 }
                 LogosText { text: root.note; color: Theme.palette.textTertiary; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true; visible: root.note.length > 0 }
+                RlnLine { visible: root.rlnShown && root.lastSend !== "sent" }
                 // reference code (#4): quote it if the team reposts your feedback publicly
                 Rectangle {
                     Layout.fillWidth: true; radius: Theme.spacing.radiusSmall
@@ -505,6 +572,72 @@ Rectangle {
                 verticalAlignment: Text.AlignVCenter
                 leftPadding: 24 + Theme.spacing.small   // room for the 24px indicator + spacing
             }
+        }
+        RlnLine { visible: root.rlnShown }
+    }
+
+    // The RLN line by the send area: a badge with the membership state (rln.js summary), the reason
+    // per registry, and when no allocator granted one, the amount and the account to fund (copyable,
+    // as the LEZ wallet takes it). Data only: it reads root.rlnSummary and calls nothing.
+    component RlnLine: ColumnLayout {
+        id: rl
+        readonly property var s: root.rlnSummary
+        function middle(t) { return t.length > 16 ? t.slice(0, 6) + "…" + t.slice(-6) : t }
+        Layout.fillWidth: true; spacing: Theme.spacing.tiny
+        RowLayout {
+            Layout.fillWidth: true; spacing: Theme.spacing.small
+            LogosText {
+                text: "RLN membership"
+                color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText
+                Layout.fillWidth: true; wrapMode: Text.WordWrap   // wraps beside a long badge at phone width
+            }
+            LogosBadge {
+                objectName: "rlnBadge"
+                text: rl.s.text
+                color: rl.s.tone === "success" ? Theme.palette.success
+                     : rl.s.tone === "warning" ? Theme.palette.warning
+                     : rl.s.tone === "error"   ? Theme.palette.error
+                     :                           Theme.palette.textSecondary
+            }
+        }
+        Repeater {
+            model: rl.s.topUps
+            ColumnLayout {
+                required property var modelData
+                Layout.fillWidth: true; spacing: 0
+                LogosText {
+                    text: "Needs funds: " + modelData.amountTokens + " TestToken to"
+                    font.pixelSize: Theme.typography.secondaryText; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                }
+                LogosCopyableText {
+                    objectName: "rlnPayer"
+                    Layout.fillWidth: true
+                    text: rl.width < 480 ? rl.middle(modelData.payerAddress) : modelData.payerAddress
+                    copyText: modelData.payerAddress
+                }
+                LogosText {
+                    visible: modelData.balanceTokens !== undefined
+                    text: "It holds " + modelData.balanceTokens + " TestToken now."
+                    color: Theme.palette.textTertiary; font.pixelSize: Theme.typography.secondaryText
+                    wrapMode: Text.WordWrap; Layout.fillWidth: true
+                }
+            }
+        }
+        Repeater {
+            model: rl.s.lines
+            LogosText {
+                required property string modelData
+                objectName: "rlnLine"
+                text: modelData
+                color: Theme.palette.textTertiary; font.pixelSize: Theme.typography.secondaryText
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere; Layout.fillWidth: true
+            }
+        }
+        LogosText {
+            visible: rl.s.kind === "topup"
+            text: "Send it from the LEZ wallet app. Basecamp registers by itself once the balance arrives; there is nothing to click here."
+            color: Theme.palette.textTertiary; font.pixelSize: Theme.typography.secondaryText
+            wrapMode: Text.WordWrap; Layout.fillWidth: true
         }
     }
 }

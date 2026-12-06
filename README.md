@@ -64,6 +64,39 @@ starts delivery at launch, logos-co/logos-basecamp#275), Feedback notices: each 
 node with a fresh peer id, so being blocked again on a *different* node means the restart didn't help.
 The banner then stops advising a restart and says what would let Feedback send. (#6)
 
+### RLN status by the send area (0.2.3)
+
+On delivery_module 0.4 a send needs this Basecamp's RLN memberships (the Messaging/relay registry and
+the Mix registry). The node gets them by itself: it looks for an allocator that grants one for free
+(about 5 minutes, sometimes much longer), and if none does, it registers one itself once its own LEZ
+account holds the funds. Above Send, a line shows where that stands, with the same rules and words
+as the RLN Membership app (`rln_ui`):
+
+| Badge | Means |
+|---|---|
+| RLN ✓ | Both memberships are active (or the node runs no Mix and the relay one is). |
+| Finding an allocator (N min) | The node is asking the network for a free membership; N is how long this app has seen it trying. |
+| Getting a membership | Registering, or waiting for the chain to confirm. |
+| Needs funds | No allocator granted one: the amount in TestToken and the account to fund (copyable, as the LEZ wallet takes it). |
+| RLN refused / No membership / RLN starting / Can't check RLN | The node gave up, has none and isn't getting one, is starting RLN, or couldn't be asked. |
+
+Under the badge, one line per registry gives the node's reason ("Messaging: …", "Mix: …"). A
+response that can't go yet says the same thing (the wait note follows the badge); sending itself is
+unchanged: delivery decides, the response stays saved and retries.
+
+Strictly read-only: it calls `delivery_module.rlnState` (already polled) and
+`rln_module.get_membership_state(registry, identifier)` with the registries the node names, never
+`register`/`ensure_membership`, never a wallet. It reads only on delivery 0.4 once Feedback's node is
+up, so it never brings up messaging or loads `rln_module` by itself (delivery 0.4 depends on it,
+which is why `rln_module` isn't a dependency of this app). It never parses the free-text `detail`;
+a top-up is shown only from the `payer`/`required` fields. The parser is `rln.js`, a port of
+`rln_ui`'s `RlnStatus.cpp` (a9d6a1e).
+
+The call is `logos.callModuleAsync` (95 s deadline; `get_membership_state` may take 90 s), every 10 s,
+one at a time, so the view never blocks. This is an interim that keeps the app's current shape (QML
+calling core modules). The proper home for it, and for the connect/seal/send flow, is a
+`"backend": "module"` backend (see Notes).
+
 ### Release check
 
 On a Basecamp release that mentions autostart, restoring open apps, or delivery bring-up: launch with
@@ -74,7 +107,9 @@ first-time text too.
 
 ## Tests
 
-`node test/net.test.mjs` (or `node --test test/`) checks the network logic in `net.js` against values captured from live probes.
+`node --test test/` checks the network logic in `net.js` against values captured from live probes, and
+the RLN parser in `rln.js` (`test/rln.test.mjs`: every case of `rln_ui`'s parser tests, real Testnet v0.4
+answers in `test/fixtures/`, plus the badge summary and the wait note).
 
 ## Dependencies
 
@@ -90,12 +125,15 @@ other apps) can open the app with a topic preselected.
 
 - `Main.qml` — the view
 - `net.js` — network config, node detection and send state (no Qt APIs; tested in `test/`)
+- `rln.js`: RLN membership status: the two answers into rows, the badge and the wait note (no Qt APIs; tested in `test/`)
 - `metadata.json` / `manifest.json` — the `ui_qml` module descriptor (`pluginType: qml`)
 - `feedback.png` — tile icon
 
 ## Notes
 
-Today the UI talks to core modules directly from QML (`logos.callModule`). A planned follow-up moves
+Today the UI talks to core modules directly from QML (`logos.callModule`, and `logos.callModuleAsync`
+for the RLN read). Basecamp 0.4 is moving apps to a `"backend": "module"` backend (a view with that
+backend gets no `callModule` at all). A planned follow-up moves
 the connect/seal/send orchestration into `feedback_core` and exposes a single `submitFeedback()` to
 QML, so the UI only calls its own backend. Tracked with the rest of the Feedback work in
 logos-co/ecosystem#273.
