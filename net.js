@@ -2,9 +2,17 @@
 // Network logic for feedback_ui, kept out of Main.qml so it can be tested without a Basecamp
 // (test/net.test.mjs). No Qt APIs in here.
 
-// logos.test (cluster 2) WITHOUT the preset name: delivery_module turns its RLN send gate on for the
-// preset NAME "logos.test" only (src/rln_presets.cpp), so we spell the network out instead.
-// Mirrors logos-delivery's LogosTestConf; same set loam_core uses (nodeConfig(rln=false)). #2
+// Two delivery_module generations, two node configs (#24).
+//
+// delivery_module >= 0.4 (Testnet v0.4, Basecamp 0.4.x): the plain "logos.test" preset. It carries the
+// REDEPLOYED fleet (new peer ids, so the entry nodes below are dead there) and turns relay + Mix RLN on.
+// RLN stays on: rln_module gets this node a membership from the network's allocator by itself (no
+// wallet, a few minutes the first time), and until then delivery can't send. Same as Booth
+// (xAlisher/booth-basecamp#98) and Receiver (xAlisher/receiver-basecamp#116).
+//
+// delivery_module 0.3.x: logos.test WITHOUT the preset name: 0.3 turns its RLN send gate on for the
+// preset NAME "logos.test" only (src/rln_presets.cpp), so the network is spelled out instead. Mirrors
+// logos-delivery's LogosTestConf of that time. #2
 var TESTNET_CLUSTER = 2
 var ENTRY_NODES = [
     "/dns4/node-01.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmQ9X2xDfPG3uL77V9piYDhjq14JhKCtcmNYsTMKNqrKCj",
@@ -15,14 +23,45 @@ var ENTRY_NODES = [
     "/dns4/node-02.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAm28CoBZjpyxsanC8tQpbvZ7bZJnVYuB1EgFzb571qpWsV"
 ]
 
-function nodeConfig() {
-    return JSON.stringify({
-        logLevel: "ERROR", mode: "Core", relay: true, tcpPort: 0, discv5UdpPort: 0,
-        preset: "", clusterId: TESTNET_CLUSTER, numShardsInNetwork: 8, maxMessageSize: "150KiB",
-        discv5Discovery: true, enableKadDiscovery: true, reliabilityEnabled: true,
-        entryNodes: ENTRY_NODES
-    })
+// gen: 4 = delivery_module >= 0.4, 3 = 0.3.x
+function nodeConfig(gen) {
+    if (gen === 3)
+        return JSON.stringify({
+            logLevel: "ERROR", mode: "Core", relay: true, tcpPort: 0, discv5UdpPort: 0,
+            preset: "", clusterId: TESTNET_CLUSTER, numShardsInNetwork: 8, maxMessageSize: "150KiB",
+            discv5Discovery: true, enableKadDiscovery: true, reliabilityEnabled: true,
+            entryNodes: ENTRY_NODES
+        })
+    return JSON.stringify({ logLevel: "ERROR", mode: "Core", relay: true, tcpPort: 0, discv5UdpPort: 0, preset: "logos.test" })
 }
+
+// ---- which delivery_module is installed ----
+// A pure-QML app can't read delivery_module/manifest.json (the 0.4 sandbox allows its own dir only),
+// so ask the module. getLocalMixPeerRecord exists only from 0.4 on; before createNode it answers
+// "Context not initialized" (with a node, a record or a Mix error). On 0.3.x the host has no such
+// method and the call comes back empty or "not found". Anything unclear counts as 0.4, the version
+// current Basecamps ship. probe = Net.unwrap(<the call's answer>).
+function deliveryGenFromProbe(probe) {
+    if (!probe) return 4
+    var e = String(probe.error || "").toLowerCase()
+    if (probe.ok && probe.value !== null && probe.value !== undefined && probe.value !== "") return 4
+    if (e.indexOf("context not initialized") >= 0) return 4
+    if (e === "" || e === "no answer") return 3
+    if (/not found|unknown method|no such method|no method|not exist|invalid method|not callable|not invokable/.test(e)) return 3
+    return 4
+}
+// After createNode: the node info ids were renamed in 0.4 ("ENR", "PeerId"; 0.3: "MyENR", "MyPeerId").
+// ids = the getAvailableNodeInfoIDs value (array, or its JSON text). -> 4 | 3 | 0 (can't tell)
+function deliveryGenFromInfoIds(ids) {
+    var a = ids
+    if (typeof a === "string") { try { a = JSON.parse(a) } catch (e) { a = [] } }
+    if (!a || typeof a.indexOf !== "function") return 0
+    if (a.indexOf("ENR") >= 0 || a.indexOf("PeerId") >= 0) return 4
+    if (a.indexOf("MyENR") >= 0 || a.indexOf("MyPeerId") >= 0) return 3
+    return 0
+}
+function enrInfoId(gen) { return gen === 3 ? "MyENR" : "ENR" }
+function peerInfoId(gen) { return gen === 3 ? "MyPeerId" : "PeerId" }
 
 // A module call's answer, as Main.qml's callMod returns it, in any shape a Basecamp build uses:
 // {success, value, error}; that object under "result"; {"result": <bare value>}; a bare value; or
@@ -104,7 +143,9 @@ function rlnStateName(v) {
 function rlnGated(state) { return state !== "" && state !== "Disabled" }
 
 // ---- the node, classified ----
-// facts: {adopted, cluster, rln, unconfirmed}
+// facts: {gen, adopted, cluster, rln, unconfirmed}
+//   gen         : 4 = delivery >= 0.4 (every logos.test node runs RLN; a membership comes by itself,
+//                 so RLN on is normal and a send that can't go yet is refused or fails, see refusalText)
 //   adopted     : createNode said "already initialized" (another app owns the node's config)
 //   cluster     : from the ENR (-1 unknown)
 //   rln         : rlnState name ("" unknown)
@@ -117,7 +158,7 @@ function classify(f) {
     if (f.noAnswer) return "unreachable"
     if (f.cluster === undefined || f.cluster < 0) return "checking"
     if (f.cluster !== TESTNET_CLUSTER) return "wrongNetwork"
-    if (f.adopted) {
+    if (f.adopted && f.gen !== 4) {
         if (f.rln === undefined || f.rln === "") return "checking"
         if (rlnGated(f.rln) && !f.confirmed) return "rlnBlocked"
     }
@@ -148,6 +189,24 @@ function bannerText(netState, afterRestart) {
             : "Another app (for example Chat) started messaging with RLN on, and this Basecamp has no RLN membership, so Feedback can't send. Close that app, quit Basecamp, start it again and open Feedback first. Your feedback is saved and will send then."
     return null
 }
+
+// ---- a send delivery refused or gave up on, in plain words (#24) ----
+// delivery 0.4 refuses a send it can't take (not started, no peer, RLN rate limit, no membership yet)
+// with an error and no event, or accepts it and later reports messageError (e.g. NotPropagated when
+// the RLN membership isn't active yet). The feedback stays saved and is retried either way.
+function refusalText(err) {
+    var e = String(err || "").toLowerCase()
+    if (e.indexOf("membership") >= 0 || e.indexOf("rln") >= 0 || e.indexOf("delivery window") >= 0 || e.indexOf("notpropagated") >= 0 || e.indexOf("not propagated") >= 0)
+        return "Messaging is still getting this Basecamp ready to send on the testnet (an RLN membership). The first time takes a few minutes. Your feedback is saved and will send by itself."
+    if (e.indexOf("rate") >= 0 || e.indexOf("quota") >= 0 || e.indexOf("budget") >= 0 || e.indexOf("limit") >= 0)
+        return "This Basecamp has reached the testnet's sending limit for now. Your feedback is saved and will send in a few minutes."
+    if (e.indexOf("not started") >= 0 || e.indexOf("not connected") >= 0 || e.indexOf("no peer") >= 0 || e.indexOf("context not initialized") >= 0 || e.indexOf("disconnected") >= 0)
+        return "Messaging isn't connected to the testnet yet. Your feedback is saved and will send once it is."
+    return "Messaging couldn't send it" + (e ? " (" + String(err).slice(0, 120) + ")" : "") + ". Your feedback is saved and will retry."
+}
+// messageError on 0.4 is (hash, kind, error, ts). "NotStored" = it reached the network but no store
+// node confirmed it: the Desk still gets it live, so it counts as sent (a resend would arrive twice).
+function errorReachedNetwork(kind) { return String(kind || "") === "NotStored" }
 
 // The status pill: checking until the node is classified, then the honest state (#4).
 // -> {text, tone} with tone "neutral" | "success" | "warning" | "error"

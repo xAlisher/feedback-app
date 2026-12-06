@@ -1,8 +1,9 @@
 // feedback_ui: send feedback on Basecamp. Two forms (quick + questionnaire); each response is
 // sealed by feedback_core (crypto_box_seal to the Desk key) and published on the Logos Messaging
 // testnet (logos.test, cluster 2) via delivery_module. A send counts only once delivery confirms it,
-// and a node another app started on the wrong network or with RLN on is detected and explained
-// (net.js). Built with the Logos design system; responsive at 390 / 700 / 1280.
+// a refused send is explained in plain words and retried, and a node another app started on the
+// wrong network (or, on delivery 0.3, with RLN on) is detected and explained (net.js). Works with
+// delivery_module 0.4 (Testnet v0.4: logos.test preset, RLN on) and 0.3.x (#24). Built with the Logos design system; responsive at 390 / 700 / 1280.
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.LocalStorage 2.15
@@ -20,8 +21,10 @@ Rectangle {
     readonly property string quickTopic: "/logos-feedback/1/quick/json"
     readonly property string questTopic: "/logos-feedback/1/questionnaire/json"
     readonly property var topics: ["home","app","package-manager","node","wallet","delivery","messaging","onboarding","other"]
-    readonly property string appBuild: "0.2.1"
-    readonly property string nodeCfg: Net.nodeConfig()   // logos.test spelled out, no RLN send gate (#2)
+    readonly property string appBuild: "0.2.2"
+    property int deliveryGen: 4                // 4 = delivery_module >= 0.4, 3 = 0.3.x (net.js, #24)
+    property bool genChecked: false            // confirmed from the node's info ids after createNode
+    property string lastRefusal: ""            // why delivery refused or failed our last send ("" = none)
     readonly property int confirmTimeoutMs: 60000
 
     // ---- privacy + anti-scam copy (shared by both forms and the confirmation) ----
@@ -103,15 +106,24 @@ Rectangle {
             if (moduleName !== "delivery_module") return
             var id = data && data.length > 0 ? String(data[0]) : ""
             if (eventName === "messagePropagated" || eventName === "messageSent") root.confirm(id)
-            else if (eventName === "messageError") root.failed(id, data && data.length > 2 ? String(data[2]) : "")
+            else if (eventName === "messageError") {
+                // 0.4: (hash, kind, error, ts); 0.3: (requestId, hash, error, ts). The error is data[2] in both.
+                var kind = data && data.length > 1 ? String(data[1]) : ""
+                if (root.deliveryGen === 4 && Net.errorReachedNetwork(kind)) root.confirm(id)
+                else root.failed(id, (kind && root.deliveryGen === 4 ? kind + ": " : "") + (data && data.length > 2 ? String(data[2]) : ""))
+            }
         }
     }
 
     // ---- delivery bring-up (adopt-or-create) + what kind of node we got (#4) ----
     function bringUp() {
-        var c = Net.unwrap(callMod("delivery_module", "createNode", [root.nodeCfg]))
+        var probeRaw = callMod("delivery_module", "getLocalMixPeerRecord", [])
+        root.deliveryGen = Net.deliveryGenFromProbe(Net.unwrap(probeRaw))
+        console.log("[feedback] delivery generation " + root.deliveryGen + " (probe: " + JSON.stringify(probeRaw) + ")")
+        var c = Net.unwrap(callMod("delivery_module", "createNode", [Net.nodeConfig(root.deliveryGen)]))
         if (!c.ok && Net.isAlreadyInitialized(c.error)) root.adopted = true   // someone else's config
-        console.log("[feedback] createNode: " + (c.ok ? "created our node (logos.test, no RLN gate)" : (root.adopted ? "another app owns the node" : "failed: " + c.error)))
+        console.log("[feedback] createNode: " + (c.ok ? (root.deliveryGen === 4 ? "created our node (logos.test preset, RLN on)" : "created our node (logos.test spelled out, no RLN gate)")
+                                                      : (root.adopted ? "another app owns the node" : "failed: " + c.error)))
         // Start only a node we created. Its owner starts an adopted one; a second start() while the
         // owner's is still running crashes delivery (nim-libp2p quictransport, Basecamp 0.3.2 +
         // delivery 0.3.3, Chat opened 2-4 s before Feedback), taking messaging down for every app.
@@ -119,7 +131,7 @@ Rectangle {
     }
     function reclassify() {
         var before = root.netState
-        root.netState = Net.classify({ adopted: root.adopted, cluster: root.cluster, rln: root.rlnState,
+        root.netState = Net.classify({ gen: root.deliveryGen, adopted: root.adopted, cluster: root.cluster, rln: root.rlnState,
                                        noAnswer: Date.now() - root.lastAnswerAt > root.noAnswerMs,
                                        unconfirmed: root.unconfirmed, confirmed: root.confirmedOnce })
         root.updateAdvice()
@@ -154,10 +166,15 @@ Rectangle {
             if (cs.ok && cs.value) { root.deliveryStatus = String(cs.value); root.lastAnswerAt = Date.now() }
             root.rlnState = Net.rlnStateName(Net.unwrap(rsRaw).value)
             if (root.deliveryStatus.indexOf("Connected") >= 0 && root.deliveryStatus.indexOf("Disconnected") < 0) root.connState = "ready"
+            if (!root.genChecked && root.connState === "ready") {
+                root.genChecked = true   // the node's own answer wins over the pre-createNode probe
+                var g = Net.deliveryGenFromInfoIds(Net.unwrap(callMod("delivery_module", "getAvailableNodeInfoIDs", [])).value)
+                if (g && g !== root.deliveryGen) { console.log("[feedback] delivery generation is " + g + " (node info ids)"); root.deliveryGen = g }
+            }
             if (root.cluster < 0 && root.connState === "ready")
-                root.cluster = Net.clusterFromEnr(Net.unwrap(callMod("delivery_module", "getNodeInfo", ["MyENR"])).value)
+                root.cluster = Net.clusterFromEnr(Net.unwrap(callMod("delivery_module", "getNodeInfo", [Net.enrInfoId(root.deliveryGen)])).value)
             if (root.adopted && !root.nodePeer && root.connState === "ready")
-                root.nodePeer = String(Net.unwrap(callMod("delivery_module", "getNodeInfo", ["MyPeerId"])).value || "")
+                root.nodePeer = String(Net.unwrap(callMod("delivery_module", "getNodeInfo", [Net.peerInfoId(root.deliveryGen)])).value || "")
             root.reclassify()
         }
     }
@@ -215,7 +232,14 @@ Rectangle {
         if (!sealed || !sealed.ok) return ""
         var topic = payload.kind === "questionnaire" ? root.questTopic : root.quickTopic
         var r = Net.unwrap(callMod("delivery_module", "send", [topic, sealed.ciphertext_b64]))
-        if (!r.ok || !r.value) return ""
+        if (!r.ok || !r.value) {
+            // 0.4 refuses outright (no event) when it can't take the message: keep it queued, say why
+            var why = r.error || "no answer from messaging"
+            if (why !== root.lastRefusal) console.log("[feedback] send refused: " + why)
+            root.lastRefusal = why
+            return ""
+        }
+        root.lastRefusal = ""
         var id = String(r.value), m = root.inflight
         m[id] = { payload: payload, at: Date.now() }
         root.inflight = m; root.inflightCount = Object.keys(m).length
@@ -225,7 +249,8 @@ Rectangle {
         root.pending.push(payload); root.pendingCount = root.pending.length; root.saveQueue()
     }
     function savedNote() {
-        return Net.bannerText(root.netState, root.afterRestart) || ("Saved. It will send when messaging is ready (" + root.pendingCount + " queued).")
+        return Net.bannerText(root.netState, root.afterRestart)
+            || (root.lastRefusal ? Net.refusalText(root.lastRefusal) : ("Saved. It will send when messaging is ready (" + root.pendingCount + " queued)."))
     }
     function submit(payload) {
         payload.v = 1; payload.ts = Date.now()
@@ -252,7 +277,9 @@ Rectangle {
         var p = m[id].payload
         delete m[id]; root.inflight = m; root.inflightCount = Object.keys(m).length
         root.enqueue(p)
-        if (root.lastSend === "sending") { root.lastSend = "saved"; root.note = "Not sent (" + (reason || "delivery error") + "). Saved; it will retry." }
+        console.log("[feedback] send failed: " + (reason || "delivery error"))
+        root.lastRefusal = reason || "delivery error"
+        if (root.lastSend === "sending" || root.lastSend === "saved") { root.lastSend = "saved"; root.note = Net.refusalText(root.lastRefusal) }
     }
     // No confirmation in time. On a node another app started with RLN on, the gate deferred it: it
     // never left, so queue it again. Otherwise it may still arrive; never resend it (the Desk would get
@@ -263,7 +290,7 @@ Rectangle {
             if (now - m[id].at < root.confirmTimeoutMs) continue
             var p = m[id].payload
             delete m[id]; changed = true
-            if (root.adopted && Net.rlnGated(root.rlnState)) { root.enqueue(p); root.unconfirmed = true }
+            if (root.deliveryGen !== 4 && root.adopted && Net.rlnGated(root.rlnState)) { root.enqueue(p); root.unconfirmed = true }
             else root.unconfirmedCount++
         }
         if (!changed) return
@@ -277,7 +304,11 @@ Rectangle {
         if (root.pending.length === 0 || root.connState !== "ready" || !Net.canSend(root.netState)) return
         var still = []
         for (var i = 0; i < root.pending.length; i++) if (!root.trySend(root.pending[i])) still.push(root.pending[i])
-        if (still.length !== root.pending.length) { root.pending = still; root.pendingCount = still.length; root.saveQueue() }
+        if (still.length !== root.pending.length) {
+            root.pending = still; root.pendingCount = still.length; root.saveQueue()
+            // a saved response went out on a retry: the confirmation follows it again (#24)
+            if (root.lastSend === "saved") { root.lastSend = "sending"; root.note = "" }
+        } else if (root.lastSend === "saved" && root.lastRefusal) root.note = root.savedNote()   // the latest reason
     }
     Timer { interval: 4000; running: true; repeat: true; onTriggered: { root.checkInflight(); root.flushQueue() } }
 

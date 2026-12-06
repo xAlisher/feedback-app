@@ -38,15 +38,25 @@ The always-on collector (Feedback Desk) and the design spec live in `xAlisher/fe
 
 ## Network
 
-The app publishes on the **Logos Messaging testnet** (logos.test, cluster 2) with the preset name left
-empty and the network spelled out (`net.js`): delivery_module turns its RLN send gate on for the preset
-*name* `logos.test`, so this keeps sending without an RLN membership until relay validation turns on
-(v0.4 or later).
+The app publishes on the **Logos Messaging testnet** (logos.test, cluster 2). It picks the node config
+for the installed `delivery_module` (`net.js`, #24):
+
+- **delivery_module 0.4 and later** (Testnet v0.4, Basecamp 0.4.x): the plain `logos.test` preset,
+  which carries the redeployed v0.4 fleet. RLN stays on: `rln_module` gets the node a membership from
+  the network's allocator by itself (no wallet; a few minutes the first time). Until then a send is
+  refused or fails; the app says so in plain words, keeps the feedback saved and retries it.
+- **delivery_module 0.3.x**: the preset name left empty and the network spelled out, since 0.3 turns
+  its RLN send gate on for the preset *name* `logos.test`.
+
+A pure-QML app can't read `delivery_module/manifest.json` under the 0.4 sandbox, so the app asks the
+module instead: `getLocalMixPeerRecord` exists only from 0.4 on and answers "Context not initialized"
+before `createNode`, while a 0.3 host has no such method. After `createNode` the node info ids confirm
+it (0.4 renamed `MyENR`/`MyPeerId` to `ENR`/`PeerId`).
 
 Basecamp shares one delivery node between apps, and the first app to create it sets its config. If
-another app already started it, Feedback reads the node's cluster (from its ENR) and `rlnState`, and
-tells the user to restart Basecamp and open Feedback first when that node is on another network or
-RLN-gated without a membership. A response counts as sent only when delivery confirms it
+another app already started it, Feedback reads the node's cluster (from its ENR) and tells the user to
+restart Basecamp and open Feedback first when that node is on another network (and, on delivery 0.3,
+when it is RLN-gated without a membership). A response counts as sent only when delivery confirms it
 (`messagePropagated` / `messageSent`); anything unconfirmed stays queued or is shown as unconfirmed.
 
 If the user restarts and another app still starts messaging first (for example once Basecamp
@@ -64,7 +74,7 @@ first-time text too.
 
 ## Tests
 
-`node --test test/` checks the network logic in `net.js` against values captured from live probes.
+`node test/net.test.mjs` (or `node --test test/`) checks the network logic in `net.js` against values captured from live probes.
 
 ## Dependencies
 

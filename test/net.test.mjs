@@ -1,4 +1,5 @@
-// node --test test/  : net.js against the values the live probes returned (2026-11-11, delivery_module 0.3.3)
+// node --test test/  : net.js against the values the live probes returned (2026-11-11, delivery_module 0.3.3;
+// 2026-12-06, delivery_module 0.4.0 on Sneg + Basecamp 0.4.1)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,21 +7,71 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../net.js', import.meta.url), 'utf8').replace(/^\.pragma library\s*$/m, '');
 const Net = {};
-vm.runInNewContext(src + '\nthis.Net = { nodeConfig, unwrap, isAlreadyInitialized, clusterFromEnr, rlnStateName, rlnGated, classify, canSend, bannerText, isLoop, pill };', Net);
+vm.runInNewContext(src + '\nthis.Net = { nodeConfig, deliveryGenFromProbe, deliveryGenFromInfoIds, enrInfoId, peerInfoId, refusalText, errorReachedNetwork, unwrap, isAlreadyInitialized, clusterFromEnr, rlnStateName, rlnGated, classify, canSend, bannerText, isLoop, pill };', Net);
 const N = Net.Net;
 const j = (o) => JSON.parse(JSON.stringify(o)); // objects from the vm sandbox have another prototype
 
 // ENR the probe node returned on cluster 2 (getNodeInfo "MyENR")
 const ENR_C2 = 'enr:-K24QNRtRffo_rnJP_EQG3P5pPKiAkj7RBp5Z2HZy2OK3tgJE7MfdPn-wd3a-4mgCAcUuoNImIguyOcztVb7-aNHmxMPgmlkgnY0im11bHRpYWRkcnOAgnJzkwACCAAAAAEAAgADAAQABQAGAAeJc2VjcDI1NmsxoQKW6rTiysIQRblYCVu-Kl1HBZRkP1ChgdLskFOqo1RSGIN0Y3CCpgODdWRwguSChXdha3UyDQ';
 
-test('node config: logos.test spelled out, no preset name', () => {
-	const c = JSON.parse(N.nodeConfig());
+test('node config, delivery >= 0.4: the plain logos.test preset, RLN left on', () => {
+	for (const c of [JSON.parse(N.nodeConfig(4)), JSON.parse(N.nodeConfig())]) {
+		assert.equal(c.preset, 'logos.test');
+		assert.equal(c.mode, 'Core');
+		assert.equal(c.relay, true);
+		assert.equal(c.entryNodes, undefined); // the preset carries the redeployed v0.4 fleet
+		assert.equal(c['rln-relay'], undefined); // RLN is not switched off
+		assert.equal(c.mix, undefined);
+	}
+});
+
+test('node config, delivery 0.3.x: logos.test spelled out, no preset name', () => {
+	const c = JSON.parse(N.nodeConfig(3));
 	assert.equal(c.preset, '');
 	assert.equal(c.clusterId, 2);
 	assert.equal(c.numShardsInNetwork, 8);
 	assert.equal(c.maxMessageSize, '150KiB');
 	assert.equal(c.entryNodes.length, 6);
 	assert.ok(c.entryNodes.every((e) => e.includes('.logos.test.status.im/')));
+});
+
+test('delivery generation: probe before createNode', () => {
+	// 0.4.0, no node yet (live, logosctl + Basecamp 0.4.1): the call exists and needs a context
+	assert.equal(N.deliveryGenFromProbe(N.unwrap({ result: { error: 'Context not initialized', success: false, value: null } })), 4);
+	assert.equal(N.deliveryGenFromProbe(N.unwrap({ error: 'Context not initialized', success: false, value: null })), 4);
+	// 0.4.0 with a node another app created: a record, or a Mix error from the library
+	assert.equal(N.deliveryGenFromProbe(N.unwrap({ success: true, value: '{"peerId":"16U…"}', error: null })), 4);
+	assert.equal(N.deliveryGenFromProbe(N.unwrap({ success: false, value: null, error: 'mix protocol is not mounted' })), 4);
+	// 0.3.x: no such method, the host answers nothing or "not found"
+	assert.equal(N.deliveryGenFromProbe(N.unwrap(null)), 3);
+	assert.equal(N.deliveryGenFromProbe(N.unwrap({ _raw: '' })), 3);
+	assert.equal(N.deliveryGenFromProbe(N.unwrap({ error: 'Method not found: getLocalMixPeerRecord' })), 3);
+	assert.equal(N.deliveryGenFromProbe(undefined), 4);
+});
+
+test('delivery generation: node info ids after createNode', () => {
+	assert.equal(N.deliveryGenFromInfoIds(['Version', 'Metrics', 'Multiaddrs', 'ENR', 'PeerId']), 4);
+	assert.equal(N.deliveryGenFromInfoIds('["Version","Metrics","MyMultiaddresses","MyENR","MyPeerId"]'), 3);
+	assert.equal(N.deliveryGenFromInfoIds(null), 0);
+	assert.equal(N.deliveryGenFromInfoIds('not json'), 0);
+	assert.equal(N.enrInfoId(4), 'ENR');
+	assert.equal(N.enrInfoId(3), 'MyENR');
+	assert.equal(N.peerInfoId(4), 'PeerId');
+	assert.equal(N.peerInfoId(3), 'MyPeerId');
+});
+
+test('refused or failed send, in plain words (delivery 0.4)', () => {
+	// live, 2026-12-06: accepted, then messageError NotPropagated while the RLN membership was provisioning
+	assert.match(N.refusalText('NotPropagated: Unable to send within the delivery window'), /getting this Basecamp ready.*RLN membership.*saved and will send by itself/);
+	assert.match(N.refusalText('The node does not have a usable RLN membership'), /RLN membership/);
+	assert.match(N.refusalText('rate limit exceeded for this epoch'), /sending limit.*saved/);
+	assert.match(N.refusalText('node is not started'), /isn't connected.*saved/);
+	assert.match(N.refusalText('something odd'), /couldn't send it \(something odd\).*saved and will retry/);
+	assert.match(N.refusalText(''), /^Messaging couldn't send it\. Your feedback is saved/);
+	for (const e of ['NotPropagated', 'rate', 'not started', 'x']) assert.ok(!/\u2014/.test(N.refusalText(e)), 'no em dash');
+	assert.equal(N.errorReachedNetwork('NotStored'), true); // propagated, only the store didn't confirm
+	assert.equal(N.errorReachedNetwork('NotPropagated'), false);
+	assert.equal(N.errorReachedNetwork('0xabc'), false); // 0.3: data[1] is the message hash
 });
 
 test('ENR -> cluster', () => {
@@ -67,6 +118,13 @@ test('classify: the states from the order tests', () => {
 	assert.equal(N.classify({ adopted: true, cluster: 2, rln: 'Initializing' }), 'rlnBlocked');
 	// adopted, rlnState not read yet: keep checking
 	assert.equal(N.classify({ adopted: true, cluster: 2, rln: '' }), 'checking');
+	// delivery 0.4: every logos.test node runs RLN and gets its membership by itself: RLN on is normal
+	assert.equal(N.classify({ gen: 4, adopted: true, cluster: 2, rln: 'Ready' }), 'ok');
+	assert.equal(N.classify({ gen: 4, adopted: true, cluster: 2, rln: '' }), 'ok');
+	assert.equal(N.classify({ gen: 4, adopted: false, cluster: 2, rln: 'Ready' }), 'ok');
+	assert.equal(N.classify({ gen: 4, adopted: true, cluster: 3, rln: 'Ready' }), 'wrongNetwork');
+	assert.equal(N.classify({ gen: 4, adopted: true, cluster: -1, rln: 'Ready' }), 'checking');
+	assert.equal(N.classify({ gen: 3, adopted: true, cluster: 2, rln: 'Ready' }), 'rlnBlocked');
 	// adopted but RLN-free (Feedback-style config by another app): fine
 	assert.equal(N.classify({ adopted: true, cluster: 2, rln: 'Disabled' }), 'ok');
 	// gated but a send was confirmed (a membership exists): fine
