@@ -43,7 +43,7 @@ for the installed `delivery_module` (`net.js`, #24):
 
 - **delivery_module 0.4 and later** (Testnet v0.4, Basecamp 0.4.x): the plain `logos.test` preset,
   which carries the redeployed v0.4 fleet. RLN stays on: `rln_module` gets the node a membership from
-  the network's allocator by itself (no wallet; a few minutes the first time). Until then a send is
+  the network's allocator by itself (no wallet; usually a few minutes, sometimes much longer, the first time). Until then a send is
   refused or fails; the app says so in plain words, keeps the feedback saved and retries it.
 - **delivery_module 0.3.x**: the preset name left empty and the network spelled out, since 0.3 turns
   its RLN send gate on for the preset *name* `logos.test`.
@@ -68,7 +68,7 @@ The banner then stops advising a restart and says what would let Feedback send. 
 
 On delivery_module 0.4 a send needs this Basecamp's RLN memberships (the Messaging/relay registry and
 the Mix registry). The node gets them by itself: it looks for an allocator that grants one for free
-(about 5 minutes, sometimes much longer), and if none does, it registers one itself once its own LEZ
+(usually a few minutes, sometimes much longer), and if none does, it registers one itself once its own LEZ
 account holds the funds. Above Send, a line shows where that stands, with the same rules and words
 as the RLN Membership app (`rln_ui`):
 
@@ -82,7 +82,10 @@ as the RLN Membership app (`rln_ui`):
 
 Under the badge, one line per registry gives the node's reason ("Messaging: …", "Mix: …"). The node
 provisions its registries one after another, so right after the relay membership lands Mix reads "no
-membership" for a poll or two; the line says "Checking RLN…" until "No membership" has held for 60 s. A
+membership" for a poll or two; the line says "Checking RLN…" until "No membership" has held for 60 s.
+When the free route failed (needs funds, or still looking after a failed try), a short hint follows
+the node's reason, picked from that reason: free membership already used, the allocator didn't answer
+in time, still looking for one, or anything else. Same wording as `rln_ui` and `receiver_ui`. A
 response that can't go yet says the same thing (the wait note follows the badge); sending itself is
 unchanged: delivery decides, the response stays saved and retries.
 

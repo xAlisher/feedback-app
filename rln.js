@@ -128,6 +128,33 @@ function rowBeforeQuery(rlnState, which, nodeCreated) {
     return null
 }
 
+// ---- the hint under a fallback reason ----
+// provisioning.fallback_reason is free text (rln_module has no reason code yet: logos-rln-module#7),
+// so it is matched case-insensitively, in this order (a reason can contain more than one of them).
+// Shared wording with rln_ui and receiver_ui; only "other" mentions a restart, and never as a promise.
+var HINTS = [
+    { cls: "credential_used", any: ["credential already used"],
+      text: "This node already used its free membership. Top up to register." },
+    { cls: "timeout", any: ["timeout", "timed out", "no answer within"],
+      text: "The allocator didn't answer in time, and it may have used up this node's free membership already. Top up to register now." },
+    { cls: "not_found", any: ["no allocator yet", "not joined", "no allocator found", "failed to lookup", "dial failed"],
+      text: "Still looking for an allocator. It retries every minute. You can also top up to register now." }
+]
+var HINT_OTHER = { cls: "other", text: "Top up to register now. Restarting Basecamp and opening an app that sends messages tries the allocator again." }
+// "<text> <hint>", with a full stop between them when the node's reason doesn't end a sentence.
+function _withHint(text, hint) {
+    if (!hint) return text
+    if (!text) return hint
+    return text + (/[.!?]$/.test(text) ? " " : ". ") + hint
+}
+function fallbackHint(reason) {
+    var r = (typeof reason === "string" ? reason : "").toLowerCase()
+    for (var i = 0; i < HINTS.length; i++)
+        for (var k = 0; k < HINTS[i].any.length; k++)
+            if (r.indexOf(HINTS[i].any[k]) >= 0) return { cls: HINTS[i].cls, text: HINTS[i].text }
+    return { cls: HINT_OTHER.cls, text: HINT_OTHER.text }
+}
+
 function _topUpRow(p) {
     var payer = _str(p, "payer").toLowerCase()
     var required = _str(p, "required"), price = _str(p, "price"), feeReserve = _str(p, "fee_reserve")
@@ -149,6 +176,7 @@ function _topUpRow(p) {
     if (hasBalance) r.balanceTokens = tokensFromBaseUnits(balance)
     var why = _str(p, "fallback_reason")
     if (why) r.note = "Why not free: " + why
+    r.hint = fallbackHint(why).text   // an empty reason still gets the "other" hint
     return r
 }
 
@@ -176,6 +204,8 @@ function _provisioningRow(p, tryingForSec) {
     }
     r.step = step
     if (why) r.note = "Last try: " + why
+    // still delegating after a failed try: say what that try means (no reason yet: no hint)
+    if (why && step === "delegating") r.hint = fallbackHint(why).text
     return r
 }
 
@@ -285,7 +315,7 @@ function summary(rows, tryingForSec) {
     for (var i = 1; i < used.length; i++) if (RANK[used[i].r.kind] < RANK[worst.r.kind]) worst = used[i]
     var kind = worst.r.kind
     var hit = used.filter(function (x) { return x.r.kind === kind })
-    var lines = hit.map(function (x) { return NAMES[x.key] + ": " + x.r.detail + (x.r.note ? " " + x.r.note : "") })
+    var lines = hit.map(function (x) { return NAMES[x.key] + ": " + _withHint(x.r.detail + (x.r.note ? " " + x.r.note : ""), x.r.hint) })
     var s = { kind: kind, text: "", tone: "neutral", lines: lines, topUps: [] }
     if (kind === ACTIVE) { s.text = "RLN ✓"; s.tone = "success"; s.lines = [] }
     else if (kind === AUTOMATIC) {
@@ -299,8 +329,8 @@ function summary(rows, tryingForSec) {
         var shared = sharedTopUp(rows.messaging, rows.mix)
         if (shared) s.topUps = [{ amountTokens: shared.totalTokens, payerAddress: shared.payerAddress, payer: shared.payer, balanceTokens: shared.balanceTokens }]
         else s.topUps = hit.map(function (x) { return { amountTokens: x.r.requiredTokens, payerAddress: x.r.payerAddress, payer: x.r.payer, balanceTokens: x.r.balanceTokens } })
-        // the amount and account are shown with a copy button; keep the "why not free" notes
-        s.lines = hit.filter(function (x) { return !!x.r.note }).map(function (x) { return NAMES[x.key] + ": " + x.r.note })
+        // the amount and account are shown with a copy button; keep the "why not free" notes, hint after
+        s.lines = hit.map(function (x) { return NAMES[x.key] + ": " + _withHint(x.r.note || "", x.r.hint) })
     } else if (kind === REFUSED) { s.text = "RLN refused"; s.tone = "error" }
     else if (kind === NOT_STARTED) {
         var none = hit.some(function (x) { return x.r.title === "No membership" })
@@ -316,6 +346,12 @@ function summary(rows, tryingForSec) {
 // "No membership" says "Checking RLN…" until it has held for graceMs (from sinceMs, when this app
 // first got it); a membership that stays missing then shows as such.
 var NONE_GRACE_MS = 60000
+// When the line first would have said "No membership": kept while it still would, reset (0) as soon
+// as the state changes, so a later "No membership" gets a fresh grace.
+function noneSince(s, prevSinceMs, nowMs) {
+    if (!s || s.text !== "No membership") return 0
+    return prevSinceMs > 0 ? prevSinceMs : nowMs
+}
 function holdNoMembership(s, sinceMs, nowMs, graceMs) {
     if (!s || s.text !== "No membership" || nowMs - sinceMs >= graceMs) return s
     return { kind: "checking", text: "Checking RLN…", tone: "neutral", topUps: [],
@@ -328,7 +364,7 @@ function waitNote(s) {
     if (!s) return null
     var saved = " Your feedback is saved and will send by itself."
     if (s.kind === AUTOMATIC && s.step === "delegating")
-        return "Messaging is finding an allocator to grant this Basecamp a free RLN membership" + (s.elapsed ? " (" + s.elapsed + " so far)" : "") + ". It usually takes about 5 minutes, sometimes much longer." + saved
+        return "Messaging is finding an allocator to grant this Basecamp a free RLN membership" + (s.elapsed ? " (" + s.elapsed + " so far)" : "") + ", usually a few minutes, sometimes much longer." + saved
     if (s.kind === AUTOMATIC) return "Messaging is getting this Basecamp its RLN membership." + saved
     if (s.kind === TOPUP) return "No allocator granted a free RLN membership, so this Basecamp registers one itself once the account below holds the funds. Your feedback is saved and will send after that."
     if (s.kind === REFUSED) return "Messaging couldn't get an RLN membership, so it can't send yet. Your feedback is saved."

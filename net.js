@@ -197,7 +197,7 @@ function bannerText(netState, afterRestart) {
 function refusalText(err) {
     var e = String(err || "").toLowerCase()
     if (e.indexOf("membership") >= 0 || e.indexOf("rln") >= 0 || e.indexOf("delivery window") >= 0 || e.indexOf("notpropagated") >= 0 || e.indexOf("not propagated") >= 0)
-        return "Messaging is still getting this Basecamp ready to send on the testnet (an RLN membership). The first time takes a few minutes. Your feedback is saved and will send by itself."
+        return "Messaging is still getting this Basecamp ready to send on the testnet (an RLN membership). The first time, that is usually a few minutes, sometimes much longer. Your feedback is saved and will send by itself."
     if (e.indexOf("rate") >= 0 || e.indexOf("quota") >= 0 || e.indexOf("budget") >= 0 || e.indexOf("limit") >= 0)
         return "This Basecamp has reached the testnet's sending limit for now. Your feedback is saved and will send in a few minutes."
     if (e.indexOf("not started") >= 0 || e.indexOf("not connected") >= 0 || e.indexOf("no peer") >= 0 || e.indexOf("context not initialized") >= 0 || e.indexOf("disconnected") >= 0)

@@ -9,7 +9,7 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../rln.js', import.meta.url), 'utf8').replace(/^\.pragma library\s*$/m, '');
 const box = {};
-vm.runInNewContext(src + '\nthis.R = { tokensFromBaseUnits, addDecimal, isHex64, base58FromHex64, stateObject, scopeFor, rowBeforeQuery, rowFromMembership, sharedTopUp, membershipAnswer, unreachableRow, summary, waitNote, holdNoMembership, NONE_GRACE_MS, MESSAGING, MIX };', box);
+vm.runInNewContext(src + '\nthis.R = { tokensFromBaseUnits, addDecimal, isHex64, base58FromHex64, stateObject, scopeFor, rowBeforeQuery, rowFromMembership, sharedTopUp, membershipAnswer, unreachableRow, summary, waitNote, holdNoMembership, noneSince, fallbackHint, NONE_GRACE_MS, MESSAGING, MIX };', box);
 const R = box.R;
 const j = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o))); // vm objects have another prototype
 const fixture = (n) => readFileSync(new URL('./fixtures/' + n, import.meta.url), 'utf8').trim();
@@ -240,7 +240,9 @@ test('summary: finding an allocator, with the time this app has seen it', () => 
 	assert.equal(later.lines[1], 'Mix: Looking for an allocator that grants one for free. Trying for at least 7 min.');
 	assert.equal(S(M(DELEGATING), M(DELEGATING), 3 * 3600 + 60).text, 'Finding an allocator (3 h 1 min)');
 	const why = M('{"state":"unknown","provisioning":{"step":"delegating","fallback_reason":"discovery: no allocator yet (50 peers)"}}');
-	assert.deepEqual(S(why, ACTX()).lines, ['Messaging: Looking for an allocator that grants one for free. Last try: discovery: no allocator yet (50 peers)']);
+	assert.deepEqual(S(why, ACTX()).lines, ['Messaging: Looking for an allocator that grants one for free. Last try: discovery: no allocator yet (50 peers). Still looking for an allocator. It retries every minute. You can also top up to register now.']);
+	// delegating with no failed try yet: no hint
+	assert.deepEqual(S(M(DELEGATING), ACTX()).lines, ['Messaging: Looking for an allocator that grants one for free.']);
 	assert.equal(S(M('{"state":"unknown","provisioning":{"step":"registering"}}'), ACTX()).text, 'Getting a membership');
 	assert.equal(S(M('{"state":"pending"}'), ACTX()).text, 'Getting a membership');
 });
@@ -251,7 +253,9 @@ test('summary: needs funds, amount and account from the fields', () => {
 	assert.equal(one.text, 'Needs funds');
 	assert.equal(one.tone, 'error');
 	assert.deepEqual(one.topUps, [{ amountTokens: '0.1878', payerAddress: '6sd2zxevgjWxdFzsqBQQAcFp9ikktmCQUzCjEcJwcknR', payer: PAYER }]);
-	assert.deepEqual(one.lines, ['Messaging: Why not free: allocation_failed: timeout']);
+	assert.deepEqual(one.lines, ["Messaging: Why not free: allocation_failed: timeout. The allocator didn't answer in time, and it may have used up this node's free membership already. Top up to register now."]);
+	// no reason at all: still the "other" hint
+	assert.deepEqual(S(M(funding()), ACTX()).lines, ['Messaging: Top up to register now. Restarting Basecamp and opening an app that sends messages tries the allocator again.']);
 	const both = S(M(funding(',"balance":"0"')), M(funding(',"balance":"0"'), 10));
 	assert.equal(both.topUps.length, 1);
 	assert.equal(both.topUps[0].amountTokens, '0.3756');
@@ -295,6 +299,68 @@ test('no membership: held as "checking" while the node may still start the next 
 	const finding = S(M(DELEGATING), ACTX());
 	assert.deepEqual(j(R.holdNoMembership(finding, 1000, 1001, R.NONE_GRACE_MS)), finding);
 	assert.equal(R.NONE_GRACE_MS, 60000);
+});
+
+test('fallback hint: one class per reason, matched in order', () => {
+	const H = {
+		credential_used: 'This node already used its free membership. Top up to register.',
+		timeout: "The allocator didn't answer in time, and it may have used up this node's free membership already. Top up to register now.",
+		not_found: 'Still looking for an allocator. It retries every minute. You can also top up to register now.',
+		other: 'Top up to register now. Restarting Basecamp and opening an app that sends messages tries the allocator again.',
+	};
+	const cases = [
+		['allocation_failed: 12D3KooWAbc: protocolRequest: protocolRequest: read failed: Failed to read LP from stream: timeout', 'timeout'],
+		['allocation_failed: no allocator granted and none is configured: 12D3KooWAbc: credential already used: e7224061cdef:peer-any:0025', 'credential_used'],
+		['discovery: no allocator yet (50 peers)', 'not_found'],
+		['discovery not joined (0 peers)', 'not_found'],
+		['', 'other'],
+		['allocation_failed: 12D3KooWAbc: credential already used after timeout', 'credential_used'], // both: order decides
+		['allocator timed out', 'timeout'],
+		['no answer within 90 s', 'timeout'],
+		['no allocator found', 'not_found'],
+		['FAILED TO LOOKUP peer', 'not_found'], // case-insensitive
+		['dial failed: connection refused', 'not_found'],
+		['nonce too low', 'other'],
+	];
+	for (const [reason, cls] of cases) {
+		const h = j(R.fallbackHint(reason));
+		assert.equal(h.cls, cls, reason);
+		assert.equal(h.text, H[cls], reason);
+	}
+	assert.equal(j(R.fallbackHint(undefined)).cls, 'other');
+	// only "other" mentions a restart (G8: never promised to work)
+	for (const k of ['credential_used', 'timeout', 'not_found']) assert.ok(!/restart/i.test(H[k]));
+	// on the rows: needs funds always, delegating only after a failed try; "Last try" stays before it
+	const why = (r) => `{"state":"unknown","provisioning":{"step":"delegating","fallback_reason":"${r}"}}`;
+	assert.equal(M(why('discovery not joined (0 peers)')).hint, H.not_found);
+	assert.equal(M(why('discovery not joined (0 peers)')).note, 'Last try: discovery not joined (0 peers)');
+	assert.equal(M(DELEGATING).hint, undefined);
+	assert.equal(M(funding(',"fallback_reason":"credential already used: e7"')).hint, H.credential_used);
+	assert.equal(M(funding()).hint, H.other);
+});
+
+test('no membership hold: the timer starts on the first read and resets when the state changes', () => {
+	const none = S(ACT(), M('{"state":"unknown","registry_id":"m"}', 10));
+	const finding = S(M(DELEGATING), ACTX());
+	let since = R.noneSince(none, 0, 5000);
+	assert.equal(since, 5000);
+	assert.equal(R.noneSince(none, since, 30000), 5000); // kept while it still reads none
+	assert.equal(j(R.holdNoMembership(none, since, 30000, R.NONE_GRACE_MS)).text, 'Checking RLN…');
+	assert.equal(j(R.holdNoMembership(none, since, 5000 + 60000, R.NONE_GRACE_MS)).text, 'No membership');
+	since = R.noneSince(finding, since, 40000); // state changed: reset
+	assert.equal(since, 0);
+	since = R.noneSince(none, since, 90000); // reads none again: a fresh 60 s
+	assert.equal(since, 90000);
+	assert.equal(j(R.holdNoMembership(none, since, 100000, R.NONE_GRACE_MS)).text, 'Checking RLN…');
+});
+
+test('one timing line for the free membership', () => {
+	const note = R.waitNote(S(M(DELEGATING), ACTX(), 420));
+	assert.ok(note.includes('usually a few minutes, sometimes much longer'));
+	for (const f of ['../rln.js', '../net.js', '../Main.qml']) {
+		const t = readFileSync(new URL(f, import.meta.url), 'utf8');
+		assert.ok(!/about (5|15) minutes/.test(t), f);
+	}
 });
 
 test('wait note: Send says what the badge says', () => {
