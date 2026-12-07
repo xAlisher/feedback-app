@@ -4,9 +4,11 @@
 // a refused send is explained in plain words and retried, and a node another app started on the
 // wrong network (or, on delivery 0.3, with RLN on) is detected and explained (net.js). Works with
 // delivery_module 0.4 (Testnet v0.4: logos.test preset, RLN on) and 0.3.x (#24). When this Basecamp has
-// no messaging membership yet, the send area says so and opens the RLN Membership app (rln.js).
+// no messaging membership yet, a NO RLN badge in the header opens a short explanation with a way into
+// the RLN Membership app (rln.js).
 // Built with the Logos design system; responsive at 390 / 700 / 1280.
 import QtQuick 2.15
+import QtQuick.Controls
 import QtQuick.Layouts 1.15
 import QtQuick.LocalStorage 2.15
 import Logos.Controls
@@ -24,7 +26,7 @@ Rectangle {
     readonly property string quickTopic: "/logos-feedback/1/quick/json"
     readonly property string questTopic: "/logos-feedback/1/questionnaire/json"
     readonly property var topics: ["home","app","package-manager","node","wallet","delivery","messaging","onboarding","other"]
-    readonly property string appBuild: "0.2.5"
+    readonly property string appBuild: "0.2.6"
     property int deliveryGen: 4                // 4 = delivery_module >= 0.4, 3 = 0.3.x (net.js, #24)
     property bool genChecked: false            // confirmed from the node's info ids after createNode
     property string lastRefusal: ""            // why delivery refused or failed our last send ("" = none)
@@ -226,7 +228,12 @@ Rectangle {
     // basecamp.apps.launch opens the RLN Membership app, or has the shell offer to install it. The
     // answer is always "ok" by design (no installed-app oracle), so there is nothing to wait for.
     function openRlnApp() {
-        logos.request("basecamp.apps.launch", { app: "rln_ui" }, function (res) {})
+        if (typeof logos !== "undefined" && typeof logos.request === "function")
+            // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
+            // (not_declared) and the button then does nothing.
+            logos.request("basecamp.apps.launch", { app: "rln_ui" }, function (res) {
+                console.log("[feedback] basecamp.apps.launch rln_ui:", JSON.stringify(res))
+            })
     }
     Timer {
         interval: root.rlnRefreshMs; repeat: true; triggeredOnStart: true
@@ -373,10 +380,17 @@ Rectangle {
             y: Theme.spacing.xlarge
             spacing: Theme.spacing.large
 
-            // ── Header: title + description + honest delivery status badge (receiver-style) ──
-            RowLayout {
-                Layout.fillWidth: true; spacing: Theme.spacing.small
+            // ── Header: title + description + status badges (receiver-style). On a narrow window the
+            // badges go under the title, so the row never pushes the page past the window edge.
+            GridLayout {
+                id: header
+                readonly property bool narrow: root.formW < 480
+                Layout.fillWidth: true
+                columns: narrow ? 1 : 2
+                columnSpacing: Theme.spacing.small
+                rowSpacing: Theme.spacing.small
                 ColumnLayout {
+                    Layout.fillWidth: true
                     spacing: 0
                     LogosText {
                         text: "Feedback"
@@ -390,7 +404,32 @@ Rectangle {
                         wrapMode: Text.WordWrap; Layout.fillWidth: true
                     }
                 }
-                Item { Layout.fillWidth: true }
+                RowLayout {
+                Layout.alignment: header.narrow ? Qt.AlignLeft : Qt.AlignRight | Qt.AlignVCenter
+                spacing: Theme.spacing.small
+                // Read and not active only (never for unknown, unreadable or RLN off). The LEZ app's
+                // status chip pattern: tap for help, a tooltip on hover; the hit area is 44 px.
+                Item {
+                    id: rlnChip
+                    objectName: "rlnBadgeTap"
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: root.rlnMissing
+                    // 44 px touch target (the runtime design system has no Theme token for it).
+                    implicitWidth: Math.max(rlnBadge.width, 44)
+                    implicitHeight: 44
+                    LogosBadge {
+                        id: rlnBadge
+                        objectName: "rlnBadge"
+                        anchors.centerIn: parent
+                        text: qsTr("No RLN")
+                        color: Theme.palette.error
+                    }
+                    HoverHandler { id: rlnChipHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: rlnDialog.open() }
+                    ToolTip.visible: rlnChipHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("This Basecamp has no messaging membership, so feedback can't be sent yet. Click for help.")
+                }
                 LogosBadge {
                     objectName: "deliveryPill"
                     Layout.alignment: Qt.AlignVCenter
@@ -400,6 +439,7 @@ Rectangle {
                          : p.tone === "warning" ? Theme.palette.warning
                          : p.tone === "error"   ? Theme.palette.error
                          :                        Theme.palette.textSecondary
+                }
                 }
             }
 
@@ -501,7 +541,6 @@ Rectangle {
                         :                                   "Saved. Not sent yet."
                 }
                 LogosText { text: root.note; color: Theme.palette.textTertiary; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true; visible: root.note.length > 0 }
-                RlnLine { visible: root.rlnMissing && root.lastSend !== "sent" }
                 // reference code (#4): quote it if the team reposts your feedback publicly
                 Rectangle {
                     Layout.fillWidth: true; radius: Theme.spacing.radiusSmall
@@ -557,29 +596,91 @@ Rectangle {
                 leftPadding: 24 + Theme.spacing.small   // room for the 24px indicator + spacing
             }
         }
-        RlnLine { visible: root.rlnMissing }
     }
 
-    // Shown only when the membership was read and isn't active. Why, and what to do, is the RLN
-    // Membership app's job: one button opens it (or the shell offers to install it).
-    component RlnLine: ColumnLayout {
-        Layout.fillWidth: true; spacing: Theme.spacing.tiny
-        LogosText {
-            objectName: "rlnLine"
-            text: "Can't send yet: this Basecamp has no messaging membership."
-            font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WordWrap; Layout.fillWidth: true
-        }
-        LogosButton {
-            objectName: "rlnOpenApp"
-            text: "Open RLN Membership"
-            variant: LogosButton.Variant.Secondary
-            onClicked: root.openRlnApp()
-        }
-        LogosText {
-            text: "Not installed? It's in the Basecamp apps catalog at apps.alisher.xyz."
-            color: Theme.palette.textTertiary; font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WordWrap; Layout.fillWidth: true
+    // What "No RLN" means, in the LEZ app's NodeOfflineDialog shape. Why there's no membership and
+    // what to do is the RLN Membership app's job: the main action opens it (or the shell offers to
+    // install it). Opened from the header chip only; never on its own.
+    LogosDialog {
+        id: rlnDialog
+        objectName: "rlnDialog"
+
+        // Text never wider than 400, nor than the app leaves on a phone.
+        readonly property bool compact: parent ? parent.width < 480 : false
+        readonly property real maxTextWidth: Math.min(400, (parent ? parent.width : 440) - 4 * Theme.spacing.large)
+
+        parent: root
+        modal: true
+        dim: true
+        padding: Theme.spacing.large
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        anchors.centerIn: parent
+
+        contentItem: ColumnLayout {
+            objectName: "rlnDialogBody"
+            spacing: Theme.spacing.large
+
+            LogosText {
+                objectName: "rlnDialogTitle"
+                Layout.fillWidth: true
+                Layout.maximumWidth: rlnDialog.maxTextWidth
+                wrapMode: Text.WordWrap
+                text: qsTr("No messaging membership")
+                font.pixelSize: Theme.typography.titleText
+                font.weight: Theme.typography.weightBold
+                color: Theme.palette.text
+            }
+            LogosText {
+                Layout.fillWidth: true
+                Layout.maximumWidth: rlnDialog.maxTextWidth
+                wrapMode: Text.WordWrap
+                color: Theme.palette.textSecondary
+                text: qsTr("Feedback goes out over Logos Messaging, and sending there needs an RLN membership. "
+                           + "This Basecamp doesn't have one yet, so your feedback waits here and sends by itself "
+                           + "once it does. The RLN Membership app shows why and what to do.")
+            }
+            LogosText {
+                Layout.fillWidth: true
+                Layout.maximumWidth: rlnDialog.maxTextWidth
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSubtle
+                text: qsTr("Nothing is lost: what you write is saved and sends by itself.")
+            }
+            LogosText {
+                Layout.fillWidth: true
+                Layout.maximumWidth: rlnDialog.maxTextWidth
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSubtle
+                text: qsTr("Not installed? Basecamp offers to install it from the apps catalog at apps.alisher.xyz.")
+            }
+            // Side by side, right-aligned; on a phone stacked full width, the main action last.
+            GridLayout {
+                Layout.topMargin: Theme.spacing.medium
+                Layout.fillWidth: true
+                Layout.maximumWidth: rlnDialog.compact ? rlnDialog.maxTextWidth : Number.POSITIVE_INFINITY
+                columns: rlnDialog.compact ? 1 : 3
+                columnSpacing: Theme.spacing.medium
+                rowSpacing: Theme.spacing.small
+                Item { Layout.fillWidth: true; visible: !rlnDialog.compact }
+                LogosButton {
+                    objectName: "rlnDialogNotNow"
+                    Layout.fillWidth: rlnDialog.compact
+                    text: qsTr("Not now")
+                    onClicked: rlnDialog.close()
+                }
+                LogosButton {
+                    objectName: "rlnOpenApp"
+                    Layout.fillWidth: rlnDialog.compact
+                    text: qsTr("Open RLN Membership")
+                    variant: LogosButton.Variant.Primary
+                    onClicked: {
+                        root.openRlnApp()
+                        rlnDialog.close()
+                    }
+                }
+            }
         }
     }
 }

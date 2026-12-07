@@ -64,20 +64,22 @@ starts delivery at launch, logos-co/logos-basecamp#275), Feedback notices: each 
 node with a fresh peer id, so being blocked again on a *different* node means the restart didn't help.
 The banner then stops advising a restart and says what would let Feedback send. (#6)
 
-### No messaging membership yet (0.2.5)
+### No messaging membership yet (0.2.6)
 
 On delivery_module 0.4 a send needs this Basecamp's Messaging RLN membership. The node gets one by
-itself, usually within minutes. While it has none, the send area says "Can't send yet: this Basecamp
-has no messaging membership." with an **Open RLN Membership** button. The button raises
+itself, usually within minutes. While it has none, a red **No RLN** chip sits in the header next to the
+delivery badge. Tapping it opens a short dialog: why feedback can't go yet, that nothing is lost (the
+response waits and sends by itself), and **Open RLN Membership**. That button raises
 `basecamp.apps.launch` for `rln_ui`: the shell opens the RLN Membership app, or offers to install it
 from a repository you've added (it's in the apps catalog at apps.alisher.xyz). That app explains why
 there's no membership and what to do, including funding the node's account when the free route failed.
-A response that can't go yet stays saved and sends by itself once the membership is active.
+Same pattern as the LEZ app's "node offline" chip and dialog.
 
 Feedback only reads whether the membership is active: `delivery_module.rlnState` (already polled) and
 `rln_module.get_membership_state(registry, identifier)` for the Messaging registry the node names, only
-on delivery 0.4 once its node is up. Nothing is registered, funded or started. (0.2.3 and 0.2.4 carried
-a port of the RLN app's whole status view; 0.2.5 hands that to the app itself.)
+on delivery 0.4 once its node is up. The chip shows only when that read says "not active"; never for
+unknown, unreadable or a network without RLN. Nothing is registered, funded or started. (0.2.3 and
+0.2.4 carried a port of the RLN app's whole status view; 0.2.5 handed that to the app itself.)
 
 ### Release check
 

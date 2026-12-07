@@ -1,7 +1,8 @@
 .pragma library
 // Whether this Basecamp's Messaging RLN membership is active, from the node's two answers. Feedback
-// only needs that much: when it isn't, the send area says so and opens the RLN Membership app
-// (rln_ui, through basecamp.apps.launch), which explains why and what to do. No Qt APIs in here
+// only needs that much: when it isn't, a NO RLN badge in the header opens a short explanation with a
+// way into the RLN Membership app (rln_ui, through basecamp.apps.launch), which explains why and
+// what to do. No Qt APIs in here
 // (tested in test/rln.test.mjs). Read-only: nothing here sends, registers or funds.
 //  - delivery_module.rlnState(): the node's RLN bring-up and the Messaging registry it uses;
 //  - rln_module.get_membership_state(registry, identifier): the membership (logos-rln-module
@@ -72,6 +73,6 @@ function statusFromMembership(answer) {
 // the wait (delivery's own refusal does).
 function waitNote(status) {
     return status === NOT_ACTIVE
-        ? "Saved. It sends by itself once this Basecamp has a messaging membership (see above)."
+        ? "Saved. It sends by itself once this Basecamp has a messaging membership."
         : null
 }
