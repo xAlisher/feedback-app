@@ -64,43 +64,20 @@ starts delivery at launch, logos-co/logos-basecamp#275), Feedback notices: each 
 node with a fresh peer id, so being blocked again on a *different* node means the restart didn't help.
 The banner then stops advising a restart and says what would let Feedback send. (#6)
 
-### RLN status by the send area (0.2.3)
+### No messaging membership yet (0.2.5)
 
-On delivery_module 0.4 a send needs this Basecamp's RLN memberships (the Messaging/relay registry and
-the Mix registry). The node gets them by itself: it looks for an allocator that grants one for free
-(usually a few minutes, sometimes much longer), and if none does, it registers one itself once its own LEZ
-account holds the funds. Above Send, a line shows where that stands, with the same rules and words
-as the RLN Membership app (`rln_ui`):
+On delivery_module 0.4 a send needs this Basecamp's Messaging RLN membership. The node gets one by
+itself, usually within minutes. While it has none, the send area says "Can't send yet: this Basecamp
+has no messaging membership." with an **Open RLN Membership** button. The button raises
+`basecamp.apps.launch` for `rln_ui`: the shell opens the RLN Membership app, or offers to install it
+from a repository you've added (it's in the apps catalog at apps.alisher.xyz). That app explains why
+there's no membership and what to do, including funding the node's account when the free route failed.
+A response that can't go yet stays saved and sends by itself once the membership is active.
 
-| Badge | Means |
-|---|---|
-| RLN ✓ | Both memberships are active (or the node runs no Mix and the relay one is). |
-| Finding an allocator (N min) | The node is asking the network for a free membership; N is how long this app has seen it trying. |
-| Getting a membership | Registering, or waiting for the chain to confirm. |
-| Needs funds | No allocator granted one: the amount in TestToken and the account to fund (copyable, as the LEZ wallet takes it). |
-| RLN refused / No membership / RLN starting / Can't check RLN | The node gave up, has none and isn't getting one, is starting RLN, or couldn't be asked. |
-
-Under the badge, one line per registry gives the node's reason ("Messaging: …", "Mix: …"). The node
-provisions its registries one after another, so right after the relay membership lands Mix reads "no
-membership" for a poll or two; the line says "Checking RLN…" until "No membership" has held for 60 s.
-When the free route failed (needs funds, or still looking after a failed try), a short hint follows
-the node's reason, picked from that reason: free membership already used, the allocator didn't answer
-in time, still looking for one, or anything else. Same wording as `rln_ui` and `receiver_ui`. A
-response that can't go yet says the same thing (the wait note follows the badge); sending itself is
-unchanged: delivery decides, the response stays saved and retries.
-
-Strictly read-only: it calls `delivery_module.rlnState` (already polled) and
-`rln_module.get_membership_state(registry, identifier)` with the registries the node names, never
-`register`/`ensure_membership`, never a wallet. It reads only on delivery 0.4 once Feedback's node is
-up, so it never brings up messaging or loads `rln_module` by itself (delivery 0.4 depends on it,
-which is why `rln_module` isn't a dependency of this app). It never parses the free-text `detail`;
-a top-up is shown only from the `payer`/`required` fields. The parser is `rln.js`, a port of
-`rln_ui`'s `RlnStatus.cpp` (a9d6a1e).
-
-The call is `logos.callModuleAsync` (95 s deadline; `get_membership_state` may take 90 s), every 10 s,
-one at a time, so the view never blocks. This is an interim that keeps the app's current shape (QML
-calling core modules). The proper home for it, and for the connect/seal/send flow, is a
-`"backend": "module"` backend (see Notes).
+Feedback only reads whether the membership is active: `delivery_module.rlnState` (already polled) and
+`rln_module.get_membership_state(registry, identifier)` for the Messaging registry the node names, only
+on delivery 0.4 once its node is up. Nothing is registered, funded or started. (0.2.3 and 0.2.4 carried
+a port of the RLN app's whole status view; 0.2.5 hands that to the app itself.)
 
 ### Release check
 
