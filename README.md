@@ -7,6 +7,12 @@ responsive at 390 / 700 / 1280.
 Each response is sealed by **feedback_core** (anonymous `crypto_box_seal` to the Feedback Desk) and
 published over **Logos Messaging**. The sender stays anonymous; only the Desk can open a response.
 
+> **📦 Install:** the signed [v0.2.6 release](https://github.com/xAlisher/feedback-app/releases/tag/v0.2.6)
+> (`feedback_ui-0.2.6.lgx`, Linux x86-64 + macOS Apple Silicon in one file, ✓ Signed by xAlisher), or from the
+> Basecamp apps catalog at https://apps.alisher.xyz. Needs Basecamp 0.4.x with `feedback_core`.
+> **v0.2.6:** with no messaging membership, a red **No RLN** chip opens a dialog that hands off to the
+> [RLN Membership](https://github.com/xAlisher/rln-basecamp) app; what you write waits and sends by itself.
+
 ## Privacy
 
 No contact details are collected. Asking for them would make anyone who mentions their feedback a
