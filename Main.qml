@@ -26,7 +26,7 @@ Rectangle {
     readonly property string quickTopic: "/logos-feedback/1/quick/json"
     readonly property string questTopic: "/logos-feedback/1/questionnaire/json"
     readonly property var topics: ["home","app","package-manager","node","wallet","delivery","messaging","onboarding","other"]
-    readonly property string appBuild: "0.2.6"
+    readonly property string appBuild: "0.2.7"
     property int deliveryGen: 4                // 4 = delivery_module >= 0.4, 3 = 0.3.x (net.js, #24)
     property bool genChecked: false            // confirmed from the node's info ids after createNode
     property string lastRefusal: ""            // why delivery refused or failed our last send ("" = none)

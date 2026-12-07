@@ -1,6 +1,7 @@
 {
   "name": "feedback_ui",
-  "version": "0.2.6",
+  "display_name": "Feedback",
+  "version": "0.2.7",
   "type": "ui_qml",
   "author": "xAlisher",
   "description": "Send feedback on Basecamp, sealed to the Feedback Desk over the Logos Messaging testnet.",
