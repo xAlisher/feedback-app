@@ -2,7 +2,7 @@
 // state and sends user actions; it calls no module (G4). Its backend (feedback_ui_backend,
 // src/FeedbackUiBackend.*) mirrors feedback_core, which owns everything behind the screen: the
 // delivery node, sealing each response to the Feedback Desk, sending it, confirming it, the queue,
-// the RLN membership and the ask to the Desk's allocator. Nothing shows "sent" before delivery
+// and reading the RLN membership. Nothing shows "sent" before delivery
 // confirms it; a state feedback_core can't report shows as "Checking" (G2, G8). Wording: copy.js.
 // Built with the Logos design system; responsive at 390 / 700 / 1280.
 
@@ -48,10 +48,6 @@ Rectangle {
     // sends when it can and otherwise keeps it queued, and the confirmation says which.
     readonly property bool canSubmit: root.coreReachable
     readonly property bool rlnMissing: root.coreReachable && root.status.rln === "notActive"
-    readonly property var desk: root.status.desk || ({})
-    readonly property bool giftOffered: root.coreReachable && root.desk.offered === true
-    readonly property string giftState: root.desk.state || ""
-    readonly property string giftReason: root.desk.reason || ""
     readonly property int queuedCount: root.status.queued || 0
     readonly property int unconfirmedCount: root.status.unconfirmed || 0
     readonly property string banner: root.coreReachable ? (Copy.bannerText(root.status.network, root.status.after_restart === true) || "") : ""
@@ -97,9 +93,6 @@ Rectangle {
     function backToForm() {               // after a refusal: the form keeps what was written
         root.sent = false
         if (root.ready) root.backend.clearResponse()
-    }
-    function askFeedbackDesk() {
-        if (root.ready && root.giftOffered) root.backend.askDesk()
     }
     // basecamp.apps.launch opens the RLN Membership app, or has the shell offer to install it. The
     // answer is always "ok" by design (no installed-app oracle), so there is nothing to wait for.
@@ -410,28 +403,12 @@ Rectangle {
                 color: Theme.palette.textSubtle
                 text: qsTr("Not installed? Basecamp offers to install it from the apps catalog at apps.alisher.xyz.")
             }
-            // The Feedback Desk's own allocator (feedback_core asks it): offered only when this Basecamp has no live
-            // membership and none is being got. Says who pays and what this computer does.
-            LogosText {
-                objectName: "rlnGiftText"
-                Layout.fillWidth: true
-                Layout.maximumWidth: rlnDialog.maxTextWidth
-                visible: root.giftOffered || root.giftState !== ""
-                wrapMode: Text.WordWrap
-                color: root.giftState === "failed" ? Theme.palette.error : Theme.palette.textSecondary
-                text: root.giftState === "asking" || root.giftState === "pending"
-                      ? qsTr("Asking the Feedback Desk. This can take a few minutes; you can close this.")
-                      : root.giftState === "active" ? qsTr("Done: this Basecamp has a messaging membership.")
-                      : root.giftState === "failed" ? qsTr("The Feedback Desk could not give one: %1").arg(root.giftReason || qsTr("no reason given"))
-                      : qsTr("Or ask the Feedback Desk: it pays for a testnet membership for this Basecamp. "
-                             + "Your computer does a few seconds of work first, to keep this fair.")
-            }
             // Side by side, right-aligned; on a phone stacked full width, the main action last.
             GridLayout {
                 Layout.topMargin: Theme.spacing.medium
                 Layout.fillWidth: true
                 Layout.maximumWidth: rlnDialog.compact ? rlnDialog.maxTextWidth : Number.POSITIVE_INFINITY
-                columns: rlnDialog.compact ? 1 : 4
+                columns: rlnDialog.compact ? 1 : 3
                 columnSpacing: Theme.spacing.medium
                 rowSpacing: Theme.spacing.small
                 Item { Layout.fillWidth: true; visible: !rlnDialog.compact }
@@ -440,13 +417,6 @@ Rectangle {
                     Layout.fillWidth: rlnDialog.compact
                     text: qsTr("Not now")
                     onClicked: rlnDialog.close()
-                }
-                LogosButton {
-                    objectName: "rlnAskDesk"
-                    Layout.fillWidth: rlnDialog.compact
-                    visible: root.giftOffered
-                    text: qsTr("Ask the Feedback Desk")
-                    onClicked: root.askFeedbackDesk()
                 }
                 LogosButton {
                     objectName: "rlnOpenApp"

@@ -51,11 +51,11 @@ The always-on collector (Feedback Desk) and the design spec live in `xAlisher/fe
 ```
 src/qml/Main.qml  --user actions-->  feedback_ui_backend  --typed calls-->  feedback_core  -->  delivery_module
       ^                                (src/FeedbackUiBackend.*)              (status, submit,     rln_module
-      +------- properties (status, sendState, sentRef, refusedCode) <------   ask_desk...; events)
+      +------- properties (status, sendState, sentRef, refusedCode) <------   events)
 ```
 
 - **The view** (`src/qml/Main.qml`) binds to the backend's properties and calls its slots
-  (`submit(form)`, `askDesk()`, `clearResponse()`). Its words live in `src/qml/copy.js`. It answers
+  (`submit(form)`, `clearResponse()`). Its words live in `src/qml/copy.js`. It answers
   the `feedback.open` intent and raises `basecamp.apps.launch` for the RLN Membership app.
 - **The backend** (`src/feedback_ui.rep`, `src/FeedbackUiBackend.*`) runs as the core module
   `feedback_ui_backend`. Its one dependency is `feedback_core`: it mirrors `feedback_core.status()`
@@ -64,9 +64,8 @@ src/qml/Main.qml  --user actions-->  feedback_ui_backend  --typed calls-->  feed
   is unknown: the pill says "Checking delivery…" and Send stays closed.
 - **feedback_core** owns the delivery node (creates it with the `logos.test` preset, or adopts the one
   another app made), checks and seals each response, sends it, counts it sent only when delivery
-  confirms it, keeps refused or failed responses in a queue in its data folder and retries them, reads
-  the RLN membership, and asks the Feedback Desk's allocator for one on the user's ask. Its contract
-  is `contracts/feedback_core.lidl` here (generated from feedback-bc's `src/feedback_core_impl.h`).
+  confirms it, keeps refused or failed responses in a queue in its data folder and retries them, and
+  reads the RLN membership. Its contract is `contracts/feedback_core.lidl` here (generated from feedback-bc's `src/feedback_core_impl.h`).
 
 `manifest.json` is generated at packaging from `metadata.json` and is not committed.
 
@@ -94,9 +93,8 @@ send. (#6)
 While this Basecamp has no Messaging RLN membership, a red **No RLN** chip sits in the header next to
 the delivery badge. Tapping it opens a short dialog: why feedback can't go yet, that nothing is lost,
 **Open RLN Membership** (raises `basecamp.apps.launch` for `rln_ui`: the shell opens the RLN
-Membership app or offers to install it) and, when feedback_core offers it, **Ask the Feedback Desk**:
-the Desk's own allocator pays for a testnet membership after this computer does a few seconds of
-proof of work (feedback_core's `feedback-pow` auth vector).
+Membership app or offers to install it). The membership itself comes from rln_module; Feedback only
+reads it.
 
 The chip shows only when feedback_core read the membership and it is not active; never for unknown,
 unreadable or a network without RLN.
@@ -104,7 +102,7 @@ unreadable or a network without RLN.
 ## Tests
 
 `tests/run.sh` builds and runs the backend's response-state test (C++, Qt Core) and the wording tests
-(`node --test tests/`). The network, RLN, queue and allocator logic moved to feedback_core with its
+(`node --test tests/`). The network, RLN and queue logic moved to feedback_core with its
 tests (feedback-bc `app-module/tests/`).
 
 ## Build

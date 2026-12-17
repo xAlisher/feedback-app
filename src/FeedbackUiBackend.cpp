@@ -96,12 +96,6 @@ void FeedbackUiBackend::submit(QString form)
         kCoreTimeout);
 }
 
-void FeedbackUiBackend::askDesk()
-{
-    modules().feedback_core.ask_desk_for_membershipAsyncResult(
-        [this](logos::AsyncResult<QString>) { refresh(); }, kCoreTimeout);
-}
-
 void FeedbackUiBackend::clearResponse()
 {
     m_currentId.clear();

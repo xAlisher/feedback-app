@@ -19,7 +19,6 @@ class FeedbackUiBackend
 
     // form: the form as JSON (feedback_core.submit's form_json).
     SLOT(void submit(QString form))
-    SLOT(void askDesk())
     // Back to an empty form ("Send another").
     SLOT(void clearResponse())
 }

@@ -17,7 +17,6 @@ public:
     explicit FeedbackUiBackend(QObject* parent = nullptr);
 
     void submit(QString form) override;
-    void askDesk() override;
     void clearResponse() override;
 
 protected:
