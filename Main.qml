@@ -15,6 +15,7 @@ import Logos.Controls
 import Logos.Theme
 import "net.js" as Net
 import "rln.js" as Rln
+import "gift.js" as Gift
 
 Rectangle {
     id: root
@@ -63,6 +64,13 @@ Rectangle {
     property var rlnInfo: ({})                 // delivery rlnState's value, as an object
     property string rlnStatus: Rln.UNKNOWN     // active | notActive | unknown | off (rln.js)
     property bool rlnChecking: false           // a read is in flight
+    property string rlnAnswer: ""              // the last get_membership_state answer (JSON text), for gift.js
+    // Asking the Feedback Desk's allocator (gift.js): "" | asking | pending | active | failed. Only on the
+    // user's tap in the No RLN dialog; never on its own.
+    property string giftState: ""
+    property string giftReason: ""             // the allocator's or rln_module's own words on failure
+    readonly property bool giftOffered: root.rlnMissing && Gift.canAsk(root.rlnAnswer)
+                                        && root.giftState !== "asking" && root.giftState !== "pending"
     readonly property bool rlnRead: root.deliveryGen === 4 && root.rlnStatus !== Rln.OFF
                                     && typeof logos !== "undefined" && typeof logos.callModuleAsync === "function"
     readonly property bool rlnMissing: root.rlnRead && root.rlnStatus === Rln.NOT_ACTIVE
@@ -217,6 +225,8 @@ Rectangle {
         logos.callModuleAsync("rln_module", "get_membership_state", [sc.registryId, sc.rlnIdentifier], function (payload) {
             var a = Rln.membershipAnswer(payload)
             root.rlnChecking = false
+            root.rlnAnswer = a.error ? "" : a.answer
+            if (!a.error && root.giftState === "pending") root.noteGift(Gift.outcome(a.answer))
             root.publishRln(a.error ? Rln.UNKNOWN : Rln.statusFromMembership(a.answer))
         }, root.rlnCallTimeoutMs)
     }
@@ -224,6 +234,26 @@ Rectangle {
         if (status !== root.rlnStatus) console.log("[feedback] rln: messaging membership " + status)
         root.rlnStatus = status
         if (root.lastSend === "saved") root.note = root.savedNote()   // Send says what the line says
+    }
+    // Ask the Feedback Desk's allocator for this Basecamp's Messaging membership (gift.js). feedback_core
+    // does a short proof of work inside rln_module's call; the Desk checks it and pays on LEZ. The answer
+    // is "pending" at once; readRln's polling then reports active or failed.
+    function askFeedbackDesk() {
+        if (!root.giftOffered || typeof logos === "undefined" || typeof logos.callModuleAsync !== "function") return
+        var sc = Rln.scope(root.rlnInfo)
+        if (!sc.registryId || !sc.rlnIdentifier) return
+        root.giftState = "asking"; root.giftReason = ""
+        console.log("[feedback] asking the Feedback Desk allocator for a messaging membership")
+        logos.callModuleAsync("rln_module", "register_membership", [sc.registryId, sc.rlnIdentifier, Gift.registerOptions()], function (payload) {
+            var a = Rln.membershipAnswer(payload)
+            root.noteGift(a.error ? { state: "failed", reason: a.error } : Gift.outcome(a.answer))
+            root.readRln()
+        }, root.rlnCallTimeoutMs)
+    }
+    function noteGift(o) {
+        root.giftState = o.state === "unknown" ? "pending" : o.state
+        root.giftReason = o.reason
+        console.log("[feedback] Feedback Desk membership: " + root.giftState + (o.reason ? " (" + o.reason + ")" : ""))
     }
     // basecamp.apps.launch opens the RLN Membership app, or has the shell offer to install it. The
     // answer is always "ok" by design (no installed-app oracle), so there is nothing to wait for.
@@ -655,12 +685,28 @@ Rectangle {
                 color: Theme.palette.textSubtle
                 text: qsTr("Not installed? Basecamp offers to install it from the apps catalog at apps.alisher.xyz.")
             }
+            // The Feedback Desk's own allocator (gift.js): offered only when this Basecamp has no live
+            // membership and none is being got. Says who pays and what this computer does.
+            LogosText {
+                objectName: "rlnGiftText"
+                Layout.fillWidth: true
+                Layout.maximumWidth: rlnDialog.maxTextWidth
+                visible: root.giftOffered || root.giftState !== ""
+                wrapMode: Text.WordWrap
+                color: root.giftState === "failed" ? Theme.palette.error : Theme.palette.textSecondary
+                text: root.giftState === "asking" || root.giftState === "pending"
+                      ? qsTr("Asking the Feedback Desk. This can take a few minutes; you can close this.")
+                      : root.giftState === "active" ? qsTr("Done: this Basecamp has a messaging membership.")
+                      : root.giftState === "failed" ? qsTr("The Feedback Desk could not give one: %1").arg(root.giftReason || qsTr("no reason given"))
+                      : qsTr("Or ask the Feedback Desk: it pays for a testnet membership for this Basecamp. "
+                             + "Your computer does a few seconds of work first, to keep this fair.")
+            }
             // Side by side, right-aligned; on a phone stacked full width, the main action last.
             GridLayout {
                 Layout.topMargin: Theme.spacing.medium
                 Layout.fillWidth: true
                 Layout.maximumWidth: rlnDialog.compact ? rlnDialog.maxTextWidth : Number.POSITIVE_INFINITY
-                columns: rlnDialog.compact ? 1 : 3
+                columns: rlnDialog.compact ? 1 : 4
                 columnSpacing: Theme.spacing.medium
                 rowSpacing: Theme.spacing.small
                 Item { Layout.fillWidth: true; visible: !rlnDialog.compact }
@@ -669,6 +715,13 @@ Rectangle {
                     Layout.fillWidth: rlnDialog.compact
                     text: qsTr("Not now")
                     onClicked: rlnDialog.close()
+                }
+                LogosButton {
+                    objectName: "rlnAskDesk"
+                    Layout.fillWidth: rlnDialog.compact
+                    visible: root.giftOffered
+                    text: qsTr("Ask the Feedback Desk")
+                    onClicked: root.askFeedbackDesk()
                 }
                 LogosButton {
                     objectName: "rlnOpenApp"

@@ -1,7 +1,7 @@
 {
   "name": "feedback_ui",
   "display_name": "Feedback",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "type": "ui_qml",
   "pluginType": "qml",
   "author": "xAlisher",
